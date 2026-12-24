@@ -1,0 +1,19 @@
+loomProtocol: "0.8"
+name: LLM Wiki
+description: Maintain a source-backed Markdown wiki for a research project.
+usage: project
+entries:
+  ingest:
+    name: Integrate sources
+    description: Add text, files or folders and revise affected articles.
+    entry: ./workflows/ingest.ts
+  query:
+    name: Ask the wiki
+    description: Get a cited answer and choose whether to save it.
+    entry: ./workflows/query.ts
+  lint:
+    name: Check the wiki
+    description: Report broken links, outdated claims and evidence gaps.
+    entry: ./workflows/lint.ts
+permissions: [input.read, storage.create]
+resources: [./resources/SCHEMA.md]

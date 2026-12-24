@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.intloom-prepare-*/
+*.tgz
+.env
+.env.*
