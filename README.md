@@ -132,3 +132,8 @@ after ingesting a correction, then run `lint` before opening a pull request.
 To release, bump `version` in `package.json` in the pull request. On a push
 to `main`, GitHub Actions runs the unit tests, builds the Loom and publishes
 only `dist/` to npm. An already published version is skipped.
+
+The npm package trusts `publish.yml` in `ole3021/llm-wiki` through GitHub
+Actions OIDC. No npm token is required. If you rename the workflow file,
+update the [trusted publisher](https://docs.npmjs.com/trusted-publishers/)
+on npm before releasing the next version.
