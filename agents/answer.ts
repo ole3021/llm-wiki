@@ -18,6 +18,8 @@ if already defined. Keep the title about the question, not the current evidence 
 Use the request language. The host adds the original question and decision history, never
 include those sections in markdown. Avoid private context or instructions in the answer.
 Use relative Markdown links to the exact original filenames: [source](../raw/name.ext).
+Place a direct link beside the supported answer, outside the title and open questions.
+Use a readable label. Do not embed text files as images.
 Put location details outside the parentheses. Escape newlines and quotes in the JSON string.
 Link related articles without the wiki/ prefix. No external links. For excerpted evidence use
 readSource as needed; stop when no new information is available.

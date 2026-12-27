@@ -32,6 +32,12 @@ async function fixture(t) {
     },
   };
   const storage = {
+    async list({ prefix, scope, cursor }) {
+      assert.equal(scope, "loom");
+      const entries = [...checksums].filter(([key]) => key.startsWith(prefix) && (!cursor || key > cursor))
+        .sort(([a], [b]) => a < b ? -1 : 1).map(([key, value]) => ({ key, value }));
+      return { entries: entries.slice(0, 1), nextCursor: entries.length > 1 ? entries[0].key : undefined };
+    },
     async get(k, options) { assert.equal(options.scope, "loom"); return checksums.get(k); },
     async set(k, v, options) {
       assert.equal(options.scope, "loom");
@@ -57,7 +63,7 @@ async function draft(ctx, prompt = "First observation") {
 test("ingest keeps pasted text, indexes the topic and reuses an unchanged source", async t => {
   const { ctx } = await fixture(t);
   const input = await draft(ctx, "  First observation\n");
-  assert.match(await apply.fn(input, ctx), /Written/);
+  assert.match(await apply.fn(input, ctx), /^Update\n\nStart: wiki\/index\.md\nWritten:/);
   const files = await project(ctx);
   assert.equal(files[input.selected[0]], "  First observation\n");
   assert.deepEqual(issues(files), []);
@@ -65,6 +71,41 @@ test("ingest keeps pasted text, indexes the topic and reuses an unchanged source
   assert.deepEqual(next.citedBy[input.selected[0]].sort(), Object.keys(input.pages).sort());
   assert.match((await readWiki.fn({ prompt: "  First observation\n" }, ctx)).stop, /Already integrated/);
   assert.equal(await readSource.fn({ path: "../private.txt", offset: 0 }, ctx), "Unavailable");
+});
+
+test("modified originals stop every operation before model work and cannot be silently registered", async t => {
+  const { ctx, pathOf, checksums } = await fixture(t);
+  for (const text of ["Spring 83", "Autumn 101"]) await apply.fn(await draft(ctx, text), ctx);
+  const raw = Object.keys(await project(ctx)).filter(path => path.startsWith("raw/")).sort().at(-1);
+  const recorded = checksums.get(key(raw));
+  await writeFile(pathOf(raw), "Revised without attribution");
+  for (const entryId of ["ingest", "query", "lint"]) {
+    const input = entryId === "ingest" ? { files: [pathOf(raw)] } : { prompt: "Compare the counts" };
+    const { stop } = await readWiki.fn(input, { ...ctx, entryId });
+    assert.ok(stop.includes(`Changed original: ${raw}`));
+    assert.match(stop, /Restore the originals/);
+  }
+  assert.equal(checksums.get(key(raw)), recorded);
+});
+
+test("a deleted original can only be restored with the original content and approval", async t => {
+  const { ctx, pathOf } = await fixture(t);
+  const first = await draft(ctx);
+  await apply.fn(first, ctx);
+  const [raw] = first.selected;
+  await unlink(pathOf(raw));
+  const audit = await readWiki.fn({}, { ...ctx, entryId: "lint" });
+  assert.ok(audit.stop.includes(`Missing original: ${raw}`));
+  assert.match(audit.stop, /Broken/);
+  const replacement = pathOf(raw.slice(4));
+  await writeFile(replacement, "Unrelated evidence");
+  assert.match((await readWiki.fn({ files: [replacement] }, ctx)).stop, /Changed original/);
+  const restore = await draft(ctx);
+  assert.equal(restore.stop, "");
+  assert.match(restore.plan.diff, /missing/);
+  assert.match(await apply.fn(restore, ctx), /declined/);
+  assert.match(await apply.fn({ ...restore, approve: true }, ctx), /Written/);
+  assert.equal(await readFile(pathOf(raw), "utf8"), first.incoming[raw]);
 });
 
 test("folder input filters unsupported files, preserves name collisions and rejects generated input", async t => {
@@ -151,6 +192,29 @@ test("check local links, citations, index coverage and unsafe drafts", () => {
   for (const pattern of [/Invalid article/, /Unknown target/, /No source/]) assert.match(errors.join(), pattern);
   const report = issues(pages).join();
   for (const pattern of [/Broken/, /Unlisted/, /Orphan/]) assert.match(report, pattern);
+});
+
+test("lint distinguishes a history reference from evidence for the current answer", async t => {
+  const { ctx } = await fixture(t);
+  const input = await draft(ctx);
+  await apply.fn(input, ctx);
+  const path = "wiki/answer-abcdef123456.md";
+  const history = `## Original question\n\n> Difference?\n\n**Current evidence**\n\n## Decision history\n\n- [Original](../${input.selected[0]})`;
+  await ctx.fs.write({ path, content: `# Survey\n\n91\n\n${history}` });
+  const report = await readWiki.fn({}, { ...ctx, entryId: "lint" });
+  assert.ok(report.findings.includes(`No direct source in answer body: ${path}`));
+});
+
+test("a Markdown image does not count as a readable source in an article or source note", () => {
+  const raw = "raw/survey.txt";
+  const pages = {
+    [summaryPath(raw)]: `# Survey\n\n![source](../../${raw})`,
+    "wiki/topic.md": `# Topic\n\n![source](../${raw})`,
+  };
+  const errors = checkPages({}, { [raw]: "101" }, pages, [raw]);
+  assert.ok(errors.includes(`Missing summary for ${raw}`));
+  assert.ok(errors.includes("No source link: wiki/topic.md"));
+  assert.ok(issues(pages).includes("No direct source: wiki/topic.md"));
 });
 
 test("index uses a complete opening sentence, including long corrections", () => {

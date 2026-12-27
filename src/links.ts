@@ -3,8 +3,9 @@ import { marked } from "marked";
 import { article, index, log, schema } from "./files.ts";
 import type { Files } from "../schemas/wiki.ts";
 
-export function links(path: string, content: string) {
+export function references(path: string, content: string) {
   const targets = new Set<string>();
+  const sources = new Set<string>();
   marked.walkTokens(marked.lexer(content), token => {
     if (token.type !== "link" && token.type !== "image") return;
     const url = token.href.split(/[?#]/)[0];
@@ -12,10 +13,16 @@ export function links(path: string, content: string) {
     let target: string;
     try { target = decodeURIComponent(url); }
     catch { targets.add(url); return; }
-    targets.add(/^(?:\/|[a-z]+:)/i.test(target) ? target : posix.join(posix.dirname(path), target));
+    if (!/^(?:\/|[a-z]+:)/i.test(target)) target = posix.join(posix.dirname(path), target);
+    targets.add(target);
+    // Images can have broken targets, but a text file embedded as an image
+    // is not a citation a reader can follow.
+    if (token.type === "link" && token.text.trim() && target.startsWith("raw/")) sources.add(target);
   });
-  return [...targets];
+  return { targets: [...targets], sources: [...sources] };
 }
+
+export const links = (path: string, content: string) => references(path, content).targets;
 
 export function issues(files: Files) {
   const problems: string[] = [];
@@ -24,14 +31,14 @@ export function issues(files: Files) {
   for (const path of [schema, index, log]) if (!(path in files)) problems.push(`Missing: ${path}`);
   for (const [path, content] of Object.entries(files)) {
     if (path.startsWith("raw/")) continue;
-    const targets = links(path, content);
+    const { targets, sources } = references(path, content);
     for (const to of targets) {
       if (path !== to && path !== log) inbound.add(to);
       if (!/^https?:/i.test(to) && !Object.hasOwn(files, to)) problems.push(`Broken: ${path} → ${to}`);
     }
     if (article(path)) {
       if (!listed.includes(path)) problems.push(`Unlisted: ${path}`);
-      if (!targets.some(to => to.startsWith("raw/"))) problems.push(`No direct source: ${path}`);
+      if (!sources.length) problems.push(`No direct source: ${path}`);
     }
   }
   for (const path of Object.keys(files)) {

@@ -2,7 +2,7 @@ import { code } from "@intloom/loom-sdk";
 import { createPatch } from "diff";
 import type { Files, Revision } from "../schemas/wiki.ts";
 import { changes, digest, index, key, log, project, schema, shared } from "../src/files.ts";
-import { links, makeIndex } from "../src/links.ts";
+import { references, makeIndex } from "../src/links.ts";
 import { savedAnswer, sections } from "../src/answers.ts";
 import { summaryPath } from "./read.ts";
 
@@ -13,15 +13,15 @@ export function checkPages(before: Files, incoming: Files, pages: Files, selecte
     if (!/^wiki\/(?:sources\/)?[\p{L}\p{N}_-]+\.md$/u.test(path) || [index, log].includes(path)) {
       problems.push(`Invalid article path: ${path}`);
     }
-    const targets = links(path, content);
+    const { targets, sources } = references(path, content);
     for (const to of targets) {
       if (!Object.hasOwn(all, to)) problems.push(`Unknown target: ${path} → ${to}`);
     }
-    if (!targets.some(to => to.startsWith("raw/"))) problems.push(`No source link: ${path}`);
+    if (!sources.length) problems.push(`No source link: ${path}`);
   }
   for (const path of selected) {
     const summary = summaryPath(path);
-    if (!links(summary, pages[summary] ?? "").includes(path)) problems.push(`Missing summary for ${path}`);
+    if (!references(summary, pages[summary] ?? "").sources.includes(path)) problems.push(`Missing summary for ${path}`);
   }
   if (selected.length && !Object.keys(pages).some(path => !path.startsWith("wiki/sources/") && !savedAnswer(path))) {
     problems.push("Missing topic article");
@@ -85,6 +85,7 @@ export const apply = code({
     for (const path of selected) {
       if (!(path in writes)) await ctx.storage.set(key(path), digest(before[path]!), shared);
     }
-    return `Start: ${index}\nWritten: ${Object.keys(writes).join(", ")}\n\n${message}`;
+    const start = selected.length ? index : Object.keys(writes).find(savedAnswer) ?? index;
+    return `${message.trim()}\n\nStart: ${start}\nWritten: ${Object.keys(writes).join(", ")}`;
   },
 });
