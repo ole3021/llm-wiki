@@ -2,8 +2,9 @@ import { code } from "@intloom/loom-sdk";
 import { createPatch } from "diff";
 import type { Files, Revision } from "../schemas/wiki.ts";
 import { changes, digest, index, key, log, project, schema, shared } from "../src/files.ts";
-import { references, makeIndex } from "../src/links.ts";
-import { savedAnswer, sections } from "../src/answers.ts";
+import { makeIndex } from "../src/links.ts";
+import { references } from "../src/markdown.ts";
+import { answerSources, savedAnswer, sections } from "../src/answers.ts";
 import { summaryPath } from "./read.ts";
 
 export function checkPages(before: Files, incoming: Files, pages: Files, selected: readonly string[]) {
@@ -17,7 +18,8 @@ export function checkPages(before: Files, incoming: Files, pages: Files, selecte
     for (const to of targets) {
       if (!Object.hasOwn(all, to)) problems.push(`Unknown target: ${path} → ${to}`);
     }
-    if (!sources.length) problems.push(`No source link: ${path}`);
+    const evidence = savedAnswer(path) ? answerSources(path, sections(content)?.body ?? content) : sources;
+    if (!evidence.length) problems.push(`No source link: ${path}`);
   }
   for (const path of selected) {
     const summary = summaryPath(path);
@@ -50,9 +52,17 @@ export const plan = code({
       const changed = known !== undefined && (current === undefined || known !== digest(current));
       if (unknown || (changed && path === schema && current !== undefined)) adopt.push(path);
       if (current === next[path]) continue;
-      const legacy = savedAnswer(path) && current !== undefined && !sections(current);
-      if (legacy) diffs.push(`Confirm the proposed question and baseline for this older answer: ${path}`);
-      if (changed || unknown || legacy) {
+      let review = "";
+      if (savedAnswer(path) && current !== undefined) {
+        const saved = sections(current);
+        if (!saved) review = `Confirm the proposed question and baseline for this older answer: ${path}`;
+        else if (!saved.scope) review = `${saved.question}\n\nCheck the time scope of ${path}. This answer has no recognized cutoff label.`;
+        else if (ctx.entryId === "ingest" && saved.scope === "historical") {
+          review = `${saved.question}\n\nCheck ${path} against the original cutoff. Decline the entire revision if it uses later evidence to replace historical figures.`;
+        }
+      }
+      if (review) diffs.push(review);
+      if (changed || unknown || review) {
         diffs.push(createPatch(path, current ?? "", next[path]!, current === undefined ? "missing" : "current", "proposed"));
       }
       writes[path] = next[path]!;
@@ -85,7 +95,8 @@ export const apply = code({
     for (const path of selected) {
       if (!(path in writes)) await ctx.storage.set(key(path), digest(before[path]!), shared);
     }
-    const start = selected.length ? index : Object.keys(writes).find(savedAnswer) ?? index;
-    return `${message.trim()}\n\nStart: ${start}\nWritten: ${Object.keys(writes).join(", ")}`;
+    const written = Object.keys(writes);
+    const start = selected.length ? index : written.find(savedAnswer) ?? index;
+    return `${message.trim()}\n\nOpen ${start}\nWritten: ${written.length} file${written.length === 1 ? "" : "s"}`;
   },
 });

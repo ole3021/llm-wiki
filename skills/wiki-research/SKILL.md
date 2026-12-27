@@ -17,7 +17,9 @@ denominators, dates and selection effects. Show enough arithmetic to reproduce
 derived claims. Compare equivalent units and periods side by side where possible.
 Distinguish observed changes from causes and unknowns.
 
-Put concise relative Markdown links to raw files beside important claims.
+Put concise relative Markdown links to raw files beside important claims
+in the article body. A title, image, open question or history entry cannot
+supply the evidence for a conclusion in the body.
 Give a locator a reader can find. Keep disagreement visible until resolved.
 When evidence is superseded, lead with what holds at the requested time.
 Keep the distinction between an announced intention and a completed action. Explain the change and

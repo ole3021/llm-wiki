@@ -1,4 +1,4 @@
-import { workflow } from "@intloom/loom-sdk";
+import { entry, workflow } from "@intloom/loom-sdk";
 import { integrate } from "../agents/integrate.ts";
 import { maintain } from "../agents/maintain.ts";
 import { savedAnswer, updateAnswers } from "../src/answers.ts";
@@ -7,16 +7,18 @@ import { contract } from "../schemas/wiki.ts";
 import { article } from "../src/files.ts";
 import { revise } from "./revise.ts";
 
-export default workflow(contract)
+const ingest = workflow(contract)
   .step("read", readWiki, {
     route: { select: r => r.stop ? "stop" : "go", cases: { stop: "explain", go: "integrate" } },
   })
   .step("integrate", integrate, {
+    label: "Compare sources and revise topics",
     input: r => r.prompt,
     route: { select: (_, step) => step.steps.read!.answers.length ? "check" : "ready",
       cases: { check: "maintain", ready: "revise" } },
   })
   .step("maintain", maintain, {
+    label: "Check each saved answer against the new evidence",
     input: (integration, step) => JSON.stringify({
       ...JSON.parse(step.steps.read!.prompt), proposedFindings: integration.message,
     }),
@@ -38,3 +40,15 @@ export default workflow(contract)
   })
   .map("explain", r => "problems" in r ? `Draft withheld. No write:\n${r.problems.join("\n")}` : r.stop)
   .build();
+
+export default entry({
+  component: ingest,
+  inputHints: { fields: {
+    prompt: {
+      label: "Source text or focus",
+      description: "Paste source text here. With files or folders, use this field to guide the comparison.",
+    },
+    files: { label: "Source files", description: "UTF-8 Markdown, text, CSV or TSV files." },
+    folders: { label: "Source folders", description: "Include supported files in all subfolders." },
+  } },
+});

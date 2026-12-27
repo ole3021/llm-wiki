@@ -1,7 +1,7 @@
 import type { z } from "@intloom/loom-sdk/zod";
 import type { answer, maintenance, Files } from "../schemas/wiki.ts";
 import { digest } from "./files.ts";
-import { links, references } from "./links.ts";
+import { links, references } from "./markdown.ts";
 
 export const answerPath = (prompt: string) => `wiki/answer-${digest(prompt).slice(0, 12)}.md`;
 export const savedAnswer = (path: string) => /^wiki\/answer-[a-f0-9]{12}\.md$/.test(path);
@@ -43,7 +43,7 @@ function compose(previous: string, question: string, markdown: string, change: s
 }
 
 export function answerSources(path: string, body: string) {
-  const supported = body.replace(/^# .+\r?\n/, "").split(/^## (?:Open questions|尚未解决)\r?$/m, 1)[0]!;
+  const supported = body.trim().replace(/^# [^\n]*(?:\n|$)/, "").split(/^## (?:Open questions|尚未解决)\r?$/m, 1)[0]!;
   return references(path, supported).sources;
 }
 
@@ -68,6 +68,9 @@ export function preview(before: Files, prompt: string, draft: z.infer<typeof ans
   if (draft.support === "partial" && !draft.open.trim()) return unsaved(`Missing open question.\n\n${body}`);
   // Re-saving a question does not introduce new evidence. Only ingest extends the history.
   const existing = sections(previous);
+  if (existing?.scope && existing.scope !== draft.scope && existing.body !== body) {
+    return unsaved(`The new answer uses a different time scope. Retry or ask a separate question for a different cutoff.\n\n${body}`);
+  }
   let baseline = existing ? "" : draft.change;
   if (!existing && !links(path, baseline).length) {
     const opening = draft.markdown.trim().split("\n").slice(1).find(line => line.trim())?.trim();

@@ -75,6 +75,10 @@ test("scope comes from the confirmed question even on a repeated query", () => {
   assert.equal(sections(first.message).scope, "current");
   const again = preview({ ...before, [path]: historical.message }, question, initial);
   assert.equal(sections(again.message).scope, "historical");
+  const changed = preview({ ...before, [path]: historical.message }, question,
+    { ...initial, markdown: correction.lines.join("\n") });
+  assert.equal(changed.offer, false);
+  assert.match(changed.message, /different time scope/);
 });
 
 test("revisions preserve the title, question and earlier history across re-saving", () => {

@@ -1,28 +1,7 @@
-import { posix } from "node:path";
-import { marked } from "marked";
 import { article, index, log, schema } from "./files.ts";
+import { answerSources, savedAnswer, sections } from "./answers.ts";
+import { links, references } from "./markdown.ts";
 import type { Files } from "../schemas/wiki.ts";
-
-export function references(path: string, content: string) {
-  const targets = new Set<string>();
-  const sources = new Set<string>();
-  marked.walkTokens(marked.lexer(content), token => {
-    if (token.type !== "link" && token.type !== "image") return;
-    const url = token.href.split(/[?#]/)[0];
-    if (!url) return;
-    let target: string;
-    try { target = decodeURIComponent(url); }
-    catch { targets.add(url); return; }
-    if (!/^(?:\/|[a-z]+:)/i.test(target)) target = posix.join(posix.dirname(path), target);
-    targets.add(target);
-    // Images can have broken targets, but a text file embedded as an image
-    // is not a citation a reader can follow.
-    if (token.type === "link" && token.text.trim() && target.startsWith("raw/")) sources.add(target);
-  });
-  return { targets: [...targets], sources: [...sources] };
-}
-
-export const links = (path: string, content: string) => references(path, content).targets;
 
 export function issues(files: Files) {
   const problems: string[] = [];
@@ -38,7 +17,21 @@ export function issues(files: Files) {
     }
     if (article(path)) {
       if (!listed.includes(path)) problems.push(`Unlisted: ${path}`);
-      if (!sources.length) problems.push(`No direct source: ${path}`);
+      if (!savedAnswer(path)) {
+        if (!sources.length) problems.push(`No direct source: ${path}`);
+        continue;
+      }
+      const answer = sections(content);
+      if (!answer) problems.push(`Missing original question or decision history: ${path}`);
+      if (!answer?.scope) problems.push(`Check time scope: ${path}`);
+      if (!answerSources(path, answer?.body ?? content).length) problems.push(`No direct source in answer body: ${path}`);
+      if (answer) {
+        const entries = answer.history.split(/^-[ \t]+/m).slice(1);
+        if (!entries.length) problems.push(`Missing initial judgment: ${path}`);
+        entries.forEach((entry, i) => {
+          if (!references(path, entry).sources.length) problems.push(`No direct source in history entry ${i + 1}: ${path}`);
+        });
+      }
     }
   }
   for (const path of Object.keys(files)) {
@@ -48,17 +41,32 @@ export function issues(files: Files) {
 }
 
 export function makeIndex(files: Files) {
-  const paths = Object.keys(files).filter(article).sort();
-  function list(sources: boolean) {
-    return paths.filter(p => p.startsWith("wiki/sources/") === sources).map(path => {
-      const [heading, ...lines] = files[path]!.trim().split(/\r?\n/);
-      const title = (heading || path).replace(/^#\s*/, "").replace(/[[\]\\]/g, "");
-      const opening = lines.find(s => s.trim())?.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-        .replace(/\*\*([^*]+)\*\*/g, "$1")
-        .replace(/[[\]<>]/g, "") ?? "";
-      const lead = opening.match(/^.*?[。！？]|^.*?[.!?](?=\s|$)/u)?.[0] ?? opening;
-      return `- [${title}](${path.slice(5).split("/").map(encodeURIComponent).join("/")}) — ${lead}`;
-    }).join("\n");
+  const topics: string[] = [];
+  const answers: Record<"current" | "historical" | "unspecified", string[]> = {
+    current: [], historical: [], unspecified: [],
+  };
+  const notes: string[] = [];
+  for (const path of Object.keys(files).filter(article).sort()) {
+    const answer = savedAnswer(path);
+    const page = answer ? sections(files[path]!) : undefined;
+    const [heading, ...lines] = (page?.body ?? files[path]!).trim().split(/\r?\n/);
+    const title = (heading || path).replace(/^#\s*/, "").replace(/[[\]\\]/g, "");
+    const opening = lines.find(s => s.trim())?.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/[[\]<>]/g, "") ?? "";
+    const lead = opening.match(/^.*?[。！？]|^.*?[.!?](?=\s|$)/u)?.[0] ?? opening;
+    const group = answer ? answers[page?.scope ?? "unspecified"] : path.startsWith("wiki/sources/") ? notes : topics;
+    group.push(`- [${title}](${path.slice(5).split("/").map(encodeURIComponent).join("/")}) — ${lead}`);
   }
-  return `# Wiki\n\n${list(false)}\n\n## Sources\n\n${list(true)}\n\n[Log](log.md) · [Schema](../SCHEMA.md)\n`;
+  const lists = ["# Wiki"];
+  function list(title: string, rows: string[]) {
+    if (rows.length) lists.push(`## ${title}\n\n${rows.join("\n")}`);
+  }
+  list("Topics", topics);
+  list("Answers · Current evidence", answers.current);
+  list("Answers · Historical cutoff", answers.historical);
+  list("Answers · Check time scope", answers.unspecified);
+  list("Sources", notes);
+  lists.push("[Log](log.md) · [Schema](../SCHEMA.md)\n");
+  return lists.join("\n\n");
 }
