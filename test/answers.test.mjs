@@ -39,6 +39,22 @@ test("body and initial history need independent, resolvable original links", () 
   assert.equal(preview(before, question, { ...initial, markdown: "# Title\nMissing", change: "" }).offer, false);
 });
 
+test("the claim itself needs a readable source outside its title, open questions and history", () => {
+  for (const patch of [
+    { markdown: "# [Survey](../raw/a.md)\n\n101" },
+    { markdown: "# Survey\n\n101 ![Survey](../raw/a.md)" },
+    { markdown: "# Survey\n\n101 [](../raw/a.md)" },
+    { markdown: "# Survey\n\n101", support: "partial", open: "Check [Survey](../raw/a.md)" },
+    { change: "101 ![Survey](../raw/a.md)" },
+  ]) {
+    const result = preview(originals, question, { ...initial, ...patch });
+    assert.equal(result.offer, false);
+    assert.match(result.message, /Missing direct source/);
+  }
+  const update = { ...correction, lines: ["# Survey", "91", "## Open questions", "[Check](../raw/b.md)"] };
+  assert.match(updateAnswers(before, { updates: [update], unchanged: [] }).problems.join(), /Missing direct source/);
+});
+
 test("a missing baseline citation can be recovered from the opening and the body's actual sources", () => {
   const markdown = "# 两期差值\n\n快 1.4 个百分点。\n\n[初估](../raw/a.md) [说明](../raw/b.md)";
   for (const change of ["", "Unsupported claim: 9 points."]) {
@@ -59,6 +75,10 @@ test("scope comes from the confirmed question even on a repeated query", () => {
   assert.equal(sections(first.message).scope, "current");
   const again = preview({ ...before, [path]: historical.message }, question, initial);
   assert.equal(sections(again.message).scope, "historical");
+  const changed = preview({ ...before, [path]: historical.message }, question,
+    { ...initial, markdown: correction.lines.join("\n") });
+  assert.equal(changed.offer, false);
+  assert.match(changed.message, /different time scope/);
 });
 
 test("revisions preserve the title, question and earlier history across re-saving", () => {

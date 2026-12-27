@@ -4,7 +4,8 @@ import { readSource } from "../codes/read.ts";
 export const review = agent({
   skills: ["./skills/wiki-research"],
   tools: [readSource],
-  instructions: `Audit the wiki against the provided evidence. Check current claims including
+  instructions: `Audit the wiki against the provided evidence. If request specifies a focus,
+address it first and keep the rest of the review concise. Check current claims including
 article endings, index, saved answers and source summaries for contradictions, stale conclusions,
 missing concepts, weak attribution or missing connections. Distinguish history from current claims.
 For each saved answer compare the body alone against the original question. Report missing

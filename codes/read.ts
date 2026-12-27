@@ -2,8 +2,9 @@ import { code, type CodeContext } from "@intloom/loom-sdk";
 import { z } from "@intloom/loom-sdk/zod";
 import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { article, digest, index, key, log, project, readText, schema, shared, supported } from "../src/files.ts";
-import { issues, links } from "../src/links.ts";
+import { article, digest, index, key, log, originalIssues, project, readText, schema, shared, supported } from "../src/files.ts";
+import { issues } from "../src/links.ts";
+import { references } from "../src/markdown.ts";
 import { answerPath, savedAnswer, sections } from "../src/answers.ts";
 import type { Files } from "../schemas/wiki.ts";
 
@@ -58,27 +59,31 @@ export const readWiki = code({
       : { incoming: {}, selected: [] };
     const conventions = before[schema] ?? await readText(ctx, fileURLToPath(new URL("../resources/SCHEMA.md", import.meta.url)));
     const documents: Files = { [schema]: conventions, ...before, ...incoming };
+    const sourceProblems = await originalIssues(ctx, documents);
     const findings = ctx.entryId === "lint" ? issues(before) : [];
     const answers = Object.keys(before).filter(savedAnswer);
     const legacy = answers.filter(path => !sections(before[path]!));
     const answerScopes = Object.fromEntries(answers.map(path => [path, sections(before[path]!)?.scope ?? "unspecified"]));
-    if (ctx.entryId === "lint") {
-      for (const path of legacy) findings.push(`Missing original question or decision history: ${path}`);
-      for (const path of answers) if (answerScopes[path] === "unspecified") findings.push(`Check time scope: ${path}`);
-    }
     let stop = "";
-    if (!ingest && inputs.length) stop = "Use ingest to add attachments first.";
-    else if (ctx.entryId === "query" && !prompt.trim()) stop = "Enter a question.";
-    else if (!ingest && !Object.keys(before).some(p => p.startsWith("raw/"))) {
-      stop = ["No evidence yet. Run ingest first.", ...findings].join("\n");
+    if (!ingest && inputs.length) stop = "Use ingest to add files or folders, then try again without them.";
+    else if (ctx.entryId === "query" && !prompt.trim()) stop = "Enter a question in the prompt.";
+    else if (sourceProblems.length) {
+      stop = [
+        "Source check failed. No files changed. No model called.",
+        ...sourceProblems,
+        "Keep your edits separately. Restore the originals from backup, then ingest corrections as separate sources.",
+        ...findings,
+      ].join("\n");
+    } else if (!ingest && !Object.keys(before).some(p => p.startsWith("raw/"))) {
+      stop = ["No evidence yet. Run ingest with text in --prompt or a document in --file.", ...findings].join("\n");
     } else if (ingest) {
-      if (!selected.length) stop = "Provide text or select a supported file or folder.";
+      if (!selected.length) stop = "Use --prompt to save text or choose UTF-8 Markdown, text, CSV or TSV files.";
       else if (!Object.keys(incoming).length && before[log]) {
         const paths = [log, index, ...selected, ...selected.map(summaryPath)];
         const known = await Promise.all(paths.map(async path => before[path] &&
           await ctx.storage.get(key(path), shared) === digest(before[path]!)));
         if (known.every(Boolean) && selected.every(p => before[log]!.includes(`- ${p}\n`))) {
-          stop = `Already integrated: ${selected.join(", ")}. No files changed.`;
+          stop = `Already integrated: ${selected.join(", ")}. No files changed.\nOpen ${index} or use query to ask about these sources.`;
         }
       }
     }
@@ -92,9 +97,7 @@ export const readWiki = code({
     const citedBy: Record<string, string[]> = {};
     if (ingest) {
       for (const path of Object.keys(before).filter(article)) {
-        for (const source of links(path, before[path]!)) {
-          if (source.startsWith("raw/")) (citedBy[source] ??= []).push(path);
-        }
+        for (const source of references(path, before[path]!).sources) (citedBy[source] ??= []).push(path);
       }
     }
     return { before, incoming, selected, conventions, findings, stop, answers,
